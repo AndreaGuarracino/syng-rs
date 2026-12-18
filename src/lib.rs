@@ -396,6 +396,14 @@ extern "C" {
     pub fn impg_syng_suppress_debug();
 }
 
+/// syng C sources that impg hashes into its compiler identity.
+pub const SYNG_C_SOURCES: [&str; 4] = [
+    include_str!("../vendor/syng/seqhash.c"),
+    include_str!("../vendor/syng/kmerhash.c"),
+    include_str!("../vendor/syng/syngbwt3.c"),
+    include_str!("../vendor/syng/impg_syng_helpers.c"),
+];
+
 /// Owned copy of syng.h's syngSchemaText.
 pub fn syng_schema_text() -> std::ffi::CString {
     unsafe { std::ffi::CStr::from_ptr(syng_rs_schema_text()) }.to_owned()
