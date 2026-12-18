@@ -27,21 +27,102 @@ pub type U64 = u64;
 
 // ─── Opaque handles ──────────────────────────────────────────────────────────
 
+/// Opaque handles from array.h, hash.h, rskip.h.
+pub type Array = *mut libc::c_void;
+pub type Hash = *mut libc::c_void;
+pub type Rskip = *mut libc::c_void;
+
+/// seqhash.h: Seqhash.
 #[repr(C)]
 pub struct Seqhash {
-    _private: [u8; 0],
+    pub seed: c_int,
+    pub k: c_int,
+    pub w: c_int,
+    pub mask: U64,
+    pub shift1: c_int,
+    pub shift2: c_int,
+    pub factor1: U64,
+    pub factor2: U64,
+    pub pattern_rc: [U64; 4],
 }
+/// seqhash.h: SeqhashIterator.
 #[repr(C)]
 pub struct SeqhashIterator {
-    _private: [u8; 0],
+    pub sh: *mut Seqhash,
+    pub s: *mut c_char,
+    pub s_end: *mut c_char,
+    pub h: U64,
+    pub h_rc: U64,
+    pub hash: *mut U64,
+    pub is_forward: *mut bool,
+    pub base: c_int,
+    pub i_start: c_int,
+    pub i_min: c_int,
+    pub min: U64,
+    pub is_done: bool,
 }
+/// seqio.h: SeqPack.
+#[repr(C)]
+pub struct SeqPack {
+    pub unconv: [c_char; 5],
+    pub unconvc: [c_char; 5],
+    pub byte_expand: [U32; 256],
+    pub byte_expandc: [U32; 256],
+}
+/// kmerhash.h: KmerHash.
 #[repr(C)]
 pub struct KmerHash {
-    _private: [u8; 0],
+    pub len: c_int,
+    pub dim: c_int,
+    pub table: *mut I64,
+    pub mask: I64,
+    pub max: I64,
+    pub plen: U64,
+    pub psize: U64,
+    pub pack: *mut U64,
+    pub seqbuf: *mut c_char,
+    pub finds: U64,
+    pub deltas: U64,
+    pub seq_pack: *mut SeqPack,
 }
+/// syng.h: SyngPath.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct SyngPath {
+    pub file: U32,
+    pub path: U32,
+    pub length: U64,
+}
+/// syng.h: SyngBWT.
 #[repr(C)]
 pub struct SyngBWT {
-    _private: [u8; 0],
+    pub fixed_len: c_int,
+    pub node: Array,
+    pub status: Array,
+    pub length: Array,
+    pub path: Array,
+    pub loc: *mut libc::c_void,
+    pub start_hash: Hash,
+    pub start_hash_count: Array,
+}
+/// syncmerset.h: SyncmerParams.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct SyncmerParams {
+    pub w: c_int,
+    pub k: c_int,
+    pub seed: c_int,
+}
+/// syncmerset.h: SyncmerSet.
+#[repr(C)]
+pub struct SyncmerSet {
+    pub params: SyncmerParams,
+    pub kh: *mut KmerHash,
+    pub count: Array,
+    pub tot_count: I64,
+    pub this_count: Array,
+    pub max_count: Array,
+    pub loc: Array,
 }
 /// Path-walk state, mirrors `SyngBWTpath` in `syng.h`.
 ///
@@ -72,6 +153,14 @@ extern "C" {
     pub fn seqhashWrite(sh: *mut Seqhash, f: *mut FILE);
     pub fn seqhashRead(f: *mut FILE) -> *mut Seqhash;
 
+    pub fn seqhashIterator(sh: *mut Seqhash, s: *mut c_char, len: c_int) -> *mut SeqhashIterator;
+    pub fn seqhashNext(
+        si: *mut SeqhashIterator,
+        kmer: *mut U64,
+        pos: *mut c_int,
+        isF: *mut bool,
+    ) -> bool;
+
     pub fn syncmerIterator(sh: *mut Seqhash, s: *mut c_char, len: c_int) -> *mut SeqhashIterator;
     pub fn syncmerNext(
         si: *mut SeqhashIterator,
@@ -95,6 +184,9 @@ extern "C" {
         index: *mut I64,
         buf: *mut U64,
     ) -> bool;
+
+    pub fn kmerHashAddPacked(kh: *mut KmerHash, u: *mut U64, index: *mut I64) -> bool;
+    pub fn kmerHashFindPacked(kh: *mut KmerHash, u: *mut U64, index: *mut I64) -> bool;
 
     pub fn kmerHashWriteOneFile(kh: *mut KmerHash, of: *mut OneFile) -> bool;
     pub fn kmerHashReadOneFile(of: *mut OneFile) -> *mut KmerHash;
@@ -152,6 +244,7 @@ extern "C" {
     /// `(prev_node, prev_off)`, and a local traversal rank, write the
     /// absolute incoming rank of that edge across the GBWT for `node`.
     /// Returns false on a bad node id.
+    #[link_name = "syngBWTincomingRank"]
     pub fn syngBWTpathRankIncoming(
         sb: *mut SyngBWT,
         node: I32,
@@ -166,6 +259,7 @@ extern "C" {
     /// destination. Returns false at path end. bp offsets are full U32
     /// on both the SIMPLE-side fast path and the rskip-directory path
     /// (NodeSide widened to U32 in syng `02c6f81`).
+    #[link_name = "syngBWTadvanceRank"]
     pub fn syngBWTpathRankStep(
         sb: *mut SyngBWT,
         node: I32,
@@ -194,6 +288,13 @@ extern "C" {
         path: *const c_char,
         vs: *mut OneSchema,
         file_type: *const c_char,
+        n_threads: c_int,
+    ) -> *mut OneFile;
+    pub fn oneFileOpenWriteNew(
+        path: *const c_char,
+        vs: *mut OneSchema,
+        file_type: *const c_char,
+        is_binary: bool,
         n_threads: c_int,
     ) -> *mut OneFile;
     pub fn oneFileClose(vf: *mut OneFile);
@@ -262,6 +363,42 @@ extern "C" {
     pub fn syng_rs_path_last_node(sbp: *const SyngBWTpath) -> I32;
     /// Offset of the last edge traversed (sbp->lastOff).
     pub fn syng_rs_path_last_off(sbp: *const SyngBWTpath) -> U32;
+}
+
+// ─── rskip.h, syncmerset.h, utils.h ──────────────────────────────────────────
+
+extern "C" {
+    pub fn rsNsym(rs: Rskip) -> c_int;
+    pub fn rsLength(rs: Rskip) -> c_int;
+    pub fn rsCount(rs: Rskip, symbol: I32) -> c_int;
+    pub fn rsFind(rs: Rskip, k: U32, symbol: *mut I32) -> c_int;
+    pub fn rsFindSyng(rs: Rskip, k: U32, symbol: *mut I32, offset: *mut U32) -> c_int;
+    pub fn rsDestroy(rs: Rskip) -> c_int;
+
+    pub fn syncmerSetCreate(params: SyncmerParams, initial_size: U64) -> *mut SyncmerSet;
+    pub fn syncmerSetDestroy(sms: *mut SyncmerSet);
+    pub fn syncmerSetWrite(sms: *mut SyncmerSet, of: *mut OneFile) -> bool;
+    pub fn syncmerSetRead(filename: *mut c_char) -> *mut SyncmerSet;
+    pub fn syncmerParamsDefault() -> SyncmerParams;
+
+    pub fn timeUpdate(f: *mut FILE);
+    pub fn timeTotal(f: *mut FILE);
+}
+
+// ─── vendor/syng/impg_syng_helpers.c ─────────────────────────────────────────
+
+extern "C" {
+    pub fn impg_seqhashIteratorDestroy(si: *mut SeqhashIterator);
+    pub fn impg_seqhashDestroy(sh: *mut Seqhash);
+    /// seqhashCreate under a mutex: srandom/random are not thread-safe.
+    pub fn impg_seqhashCreateSafe(k: c_int, w: c_int, seed: c_int) -> *mut Seqhash;
+    /// Silence syngBWT path debug output.
+    pub fn impg_syng_suppress_debug();
+}
+
+/// Owned copy of syng.h's syngSchemaText.
+pub fn syng_schema_text() -> std::ffi::CString {
+    unsafe { std::ffi::CStr::from_ptr(syng_rs_schema_text()) }.to_owned()
 }
 
 #[cfg(test)]
